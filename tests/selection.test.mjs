@@ -38,6 +38,7 @@ test('element context rejects stale versions and limits untrusted DOM data', () 
 test('selected element reaches both model stages, persists, and rejects stale retries', async (t) => {
   const captured = [];
   const model = async (system, user) => {
+    if (system.includes('产品顾问')) return { suggestions: [] };
     captured.push(JSON.parse(user));
     return system.includes('产品规划')
       ? { title: 'test', summary: '调整按钮', steps: ['修改样式'], acceptance: ['按钮仍可用'] }

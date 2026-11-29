@@ -20,7 +20,19 @@ export function responseSchema(kind) {
               required: ['src/App.tsx', 'src/styles.css'],
             },
           }
-        : { ok: { type: 'boolean' } };
+        : kind === 'advisor'
+          ? {
+              suggestions: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: { title: string, reason: string, prompt: string },
+                  required: ['title', 'reason', 'prompt'],
+                },
+              },
+            }
+          : { ok: { type: 'boolean' } };
   return {
     type: 'object',
     additionalProperties: false,
@@ -29,17 +41,12 @@ export function responseSchema(kind) {
   };
 }
 
-export async function callCodex(system, user, signal) {
+export async function callCodex(system, user, signal, kind = 'check') {
   const root = resolve('work/codex-runs');
   await mkdir(root, { recursive: true });
   const directory = await mkdtemp(join(root, 'call-'));
   const schemaFile = join(directory, 'schema.json');
   const outputFile = join(directory, 'response.json');
-  const kind = system.includes('产品规划')
-    ? 'planner'
-    : system.includes('前端开发')
-      ? 'builder'
-      : 'check';
   await writeFile(schemaFile, JSON.stringify(responseSchema(kind)));
   const args = [
     'exec',

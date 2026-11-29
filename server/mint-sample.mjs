@@ -2,10 +2,18 @@ import { readFile } from 'node:fs/promises';
 import { compileProject } from './compiler.mjs';
 import { addChecks, id, transaction } from './db.mjs';
 import sample from './samples/mint-ledger/manifest.json' with { type: 'json' };
+import advice from './samples/mint-ledger/v3-advice.json' with { type: 'json' };
 
 export const mintProjectId = sample.id;
 
 export async function ensureMintSample(db, owner) {
+  await ensureVersions(db, owner);
+  db.prepare(
+    "INSERT OR IGNORE INTO version_advice(version_id,status,suggestions) SELECT id,'ready',? FROM versions WHERE id=? AND project_id=?",
+  ).run(JSON.stringify(advice.suggestions), advice.versionId, sample.id);
+}
+
+async function ensureVersions(db, owner) {
   const exists = db.prepare('SELECT 1 FROM projects WHERE id=?');
   if (exists.get(sample.id)) return;
   const files = {};

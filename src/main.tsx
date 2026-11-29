@@ -79,6 +79,12 @@ type Run = {
   events: { seq: number; kind: string; message: string }[];
 };
 type Project = ProjectCard & {
+  advice: {
+    version_id: string;
+    status: 'queued' | 'running' | 'ready' | 'failed';
+    suggestions: { title: string; reason: string; prompt: string }[];
+    error: string | null;
+  } | null;
   initial_prompt?: string;
   current_version: string | null;
   messages: { id: string; role: string; content: string }[];
@@ -109,10 +115,10 @@ const relative = (s: string) => {
 const busy = (r?: Run) => r && ['queued', 'running'].includes(r.status);
 const phases: Record<string, string> = {
   queued: '等待执行',
-  planning: '分析需求',
-  building: '编写代码',
-  validating: '检查构建',
-  repairing: '修复错误',
+  planning: '产品规划师正在拆解需求',
+  building: '前端开发正在实现需求',
+  validating: '正在编译并检查构建',
+  repairing: '前端开发正在修复编译错误',
   completed: '已完成',
 };
 
@@ -328,6 +334,18 @@ function App() {
   latestId.current = projectId;
   const currentId = useRef<string | null>(null);
   const messagesEnd = useRef<HTMLDivElement>(null);
+  const needsAdvice =
+    configured && project?.id === projectId && !project.advice && project.current_version;
+  useEffect(() => {
+    if (!needsAdvice) return;
+    let live = true;
+    api(`/projects/${projectId}/advice`, { versionId: needsAdvice }).catch((e) => {
+      if (live) setToast(e.message);
+    });
+    return () => {
+      live = false;
+    };
+  }, [projectId, needsAdvice]);
   const refreshList = async () => setProjects(await api('/works'));
   async function refreshProject(pid: string, force = false) {
     const p = await api<Project>('/projects/' + pid);
@@ -1041,7 +1059,7 @@ function App() {
                     <Leaf size={24} />
                   </span>
                   <h3>让我们一起把它做出来。</h3>
-                  <p>描述功能和风格，或继续修改当前应用。每一次成功构建都会保存为新版本。</p>
+                  <p>描述你想做的应用。产品规划师拆解需求，前端开发实现改动，产品顾问会在新版本里提出下一步建议。</p>
                 </div>
                 {project?.messages.map((m) => (
                   <div key={m.id} className={'message ' + m.role}>
@@ -1092,7 +1110,7 @@ function App() {
                         </div>
                         {run.plan && (
                           <div className="plan-details">
-                            <strong>实施计划</strong>
+                            <strong>产品规划师 · 实施计划</strong>
                             {run.plan.steps.map((s, i) => (
                               <p key={i}>
                                 <Check size={12} />
@@ -1148,6 +1166,85 @@ function App() {
                     </span>
                     <ChevronRight size={16} />
                   </button>
+                )}
+                {version && project?.current_version === version.id && !running && (
+                  <section className="advisor-card" aria-label="产品顾问">
+                    <header>
+                      <span>
+                        <Sparkles size={16} /> 产品顾问
+                      </span>
+                      <small>v{version.number}</small>
+                    </header>
+                    {project.advice?.status === 'ready' ? (
+                      project.advice.suggestions.length ? (
+                        project.advice.suggestions.map((item, index) => (
+                          <article key={index}>
+                            <strong>{item.title}</strong>
+                            <p>{item.reason}</p>
+                            <details>
+                              <summary>查看修改需求</summary>
+                              <p>{item.prompt}</p>
+                            </details>
+                            <button
+                              className="text-button"
+                              disabled={pending}
+                              onClick={() => {
+                                if (!configured) {
+                                  setModal('settings');
+                                  return;
+                                }
+                                void action(async () => {
+                                  await api(`/projects/${project.id}/runs`, {
+                                    adviceVersion: version.id,
+                                    suggestionIndex: index,
+                                  });
+                                  await refreshProject(project.id);
+                                });
+                              }}
+                            >
+                              采纳并生成 <ChevronRight size={14} />
+                            </button>
+                          </article>
+                        ))
+                      ) : (
+                        <p>顾问已看过这个版本，暂时没有需要优先修改的地方。</p>
+                      )
+                    ) : project.advice?.status === 'failed' || !project.advice ? (
+                      <>
+                        <p>
+                          {project.advice?.error ||
+                            (configured
+                              ? '正在准备版本评审。'
+                              : '连接模型后，顾问会阅读当前版本并提出改进建议。')}
+                        </p>
+                        <button
+                          className="text-button"
+                          disabled={pending}
+                          onClick={() => {
+                            if (!configured) {
+                              setModal('settings');
+                              return;
+                            }
+                            void action(async () => {
+                              await api(`/projects/${project.id}/advice`, {
+                                versionId: version.id,
+                                retry: true,
+                              });
+                              await refreshProject(project.id);
+                            });
+                          }}
+                        >
+                          {configured ? '请求建议' : '连接模型'}
+                        </button>
+                      </>
+                    ) : (
+                      <p role="status">
+                        {project.advice.status === 'queued'
+                          ? '顾问评审已排队。'
+                          : '顾问正在阅读源码，寻找值得改进的操作。'}
+                      </p>
+                    )}
+                  </section>
                 )}
                 <div ref={messagesEnd} />
               </div>

@@ -12,8 +12,23 @@ test('浏览器中的共享创作流程', { timeout: 90000 }, async (t) => {
   process.env.MODEL_API_KEY = 'browser-test';
   const targets = [];
   const css = 'button.submit { background: #684794; border-radius: 16px; }';
-  const model = async (_system, input) => {
+  let failAdvice = false;
+  const reviewed = [];
+  const model = async (_system, input, _signal, role) => {
     const request = JSON.parse(input);
+    if (role === 'advisor') {
+      reviewed.push(request);
+      if (failAdvice) throw Error('评审暂时不可用');
+      return {
+        suggestions: [
+          {
+            title: '支持撤销删除',
+            reason: '误删记录后无法找回。',
+            prompt: '删除后提供一次撤销操作，恢复刚删除的记录。',
+          },
+        ],
+      };
+    }
     if (request.selectedElement) targets.push(request.selectedElement.tag);
     if (!request.plan)
       return { summary: '规划修改', steps: ['实现需求'], acceptance: ['检查预览'] };
@@ -96,6 +111,51 @@ test('浏览器中的共享创作流程', { timeout: 90000 }, async (t) => {
       await visitor.reload();
       await visitor.frameLocator('iframe').getByText('演示午餐').waitFor();
       await visitor.close();
+      await page.close();
+    });
+    await t.test('顾问主动评审、独立重试，采纳建议后才生成新版本', async () => {
+      const page = await browser.newPage();
+      const created = await page.request.post(base + '/api/projects', {
+        data: { title: '顾问测试', example: true },
+      });
+      const { id } = await created.json();
+      const projectUrl = base + '/api/projects/' + id;
+      const before = await (await page.request.get(projectUrl)).json();
+      failAdvice = true;
+      await page.goto(base + '/p/' + id);
+      const card = page.getByRole('region', { name: '产品顾问' });
+      await card.getByText('评审暂时不可用').waitFor();
+      await page.frameLocator('iframe').locator('body button').first().waitFor();
+      failAdvice = false;
+      await card.getByRole('button', { name: '请求建议' }).click();
+      await card.getByText('支持撤销删除').waitFor();
+      const count = reviewed.length;
+      await page.reload();
+      await card.getByText('支持撤销删除').waitFor();
+      const project = await (await page.request.get(projectUrl)).json();
+      assert.equal(project.runs.length, 0);
+      assert.equal(project.current_version, before.current_version);
+      assert.equal(reviewed.length, count);
+      assert.ok(reviewed.at(-1).files['src/App.tsx']);
+      await card.getByRole('button', { name: '采纳并生成' }).click();
+      await page
+        .getByText(/采纳产品顾问建议「支持撤销删除」/)
+        .first()
+        .waitFor();
+      await card.getByText('v2').waitFor();
+      await card.getByText('支持撤销删除').waitFor();
+      const result = await (await page.request.get(projectUrl)).json();
+      assert.equal(result.versions.length, 2);
+      assert.equal(result.runs.length, 1);
+      assert.match(result.runs[0].prompt, /恢复刚删除的记录/);
+      assert.equal(
+        (
+          await page.request.post(projectUrl + '/runs', {
+            data: { adviceVersion: before.current_version, suggestionIndex: 0 },
+          })
+        ).status(),
+        409,
+      );
       await page.close();
     });
     await t.test('首轮提交失败，刷新后在原项目重试', async () => {

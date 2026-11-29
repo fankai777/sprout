@@ -43,6 +43,7 @@ test('real HTTP flows: shared workspace, generation repair, persistence, version
     acceptance: ['可以添加任务'],
   };
   const model = async (system, user, signal) => {
+    if (system.includes('产品顾问')) return { suggestions: [] };
     if (scenario === 'failure') throw new Error('测试模型服务不可用');
     if (scenario === 'wait')
       await new Promise((resolve, reject) =>

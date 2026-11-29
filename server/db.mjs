@@ -54,6 +54,7 @@ export function openDatabase(path = process.env.DATABASE_PATH || './data/sprout.
     CREATE INDEX IF NOT EXISTS project_owner ON projects(user_id);
     CREATE INDEX IF NOT EXISTS project_messages ON messages(project_id);
     CREATE INDEX IF NOT EXISTS project_versions ON versions(project_id);
+    CREATE TABLE IF NOT EXISTS version_advice(version_id TEXT PRIMARY KEY REFERENCES versions(id), status TEXT NOT NULL, suggestions TEXT NOT NULL DEFAULT '[]', error TEXT);
   `);
   const runColumns = new Set(
     db

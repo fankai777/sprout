@@ -27,6 +27,46 @@
   text-align: left;
   background: #edf4ee;
 }
+.advisor-card {
+  margin: 15px 0 3px;
+  padding: 15px 16px;
+  border: 1px solid #cdded2;
+  border-radius: 14px;
+  background: #f5f9f5;
+}
+.advisor-card header,
+.advisor-card header span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.advisor-card header {
+  justify-content: space-between;
+  color: #375e46;
+  font-weight: 650;
+}
+.advisor-card header small {
+  font-weight: 500;
+}
+.advisor-card article {
+  margin-top: 12px;
+  border-top: 1px solid #dbe6da;
+  padding-top: 12px;
+}
+.advisor-card p {
+  color: #526258;
+  line-height: 1.55;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.advisor-card summary {
+  color: #526258;
+  cursor: pointer;
+  font-size: 12px;
+}
+.advisor-card .text-button {
+  margin-top: 7px;
+}
 .featured-project:hover {
   border-color: #87a68d;
   box-shadow: 0 5px 22px #1f4d3210;

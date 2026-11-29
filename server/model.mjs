@@ -21,8 +21,8 @@ export function parseJSON(text) {
     throw new Error('模型返回了无法解析的 JSON，请重试或更换支持结构化输出的模型。');
   }
 }
-export async function callModel(system, user, signal) {
-  if (process.env.MODEL_PROVIDER === 'codex') return callCodex(system, user, signal);
+export async function callModel(system, user, signal, role = 'check') {
+  if (process.env.MODEL_PROVIDER === 'codex') return callCodex(system, user, signal, role);
   if (!modelConfig().configured)
     throw new Error('尚未配置模型。请在服务端 .env 中填写 MODEL_API_KEY 后重启。');
   const timeout = AbortSignal.timeout(Number(process.env.MODEL_TIMEOUT_MS) || 180000);

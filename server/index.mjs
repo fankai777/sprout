@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { openDatabase, id, now, transaction, addMessage, addVersion, getChecks } from './db.mjs';
 import { createRunner } from './runner.mjs';
+import { readAdvice } from './advisor.mjs';
 import { modelConfig } from './model.mjs';
 import { normalizeSelection } from './selection.mjs';
 import { compileProject } from './compiler.mjs';
@@ -216,7 +217,14 @@ export async function createApp({
     const publications = db
       .prepare('SELECT token,version_id FROM publications WHERE project_id=?')
       .all(project.id);
-    res.json({ ...project, messages, versions, runs, publications });
+    res.json({
+      ...project,
+      messages,
+      versions,
+      runs,
+      publications,
+      advice: readAdvice(db, project.current_version),
+    });
   });
   app.patch('/api/projects/:projectId', (req, res) => {
     if (typeof req.body.title !== 'string' || !req.body.title.trim())
@@ -248,13 +256,32 @@ export async function createApp({
     if (!result.changes) return res.status(404).json({ error: '验收项不存在。' });
     res.json({ checks: getChecks(db, version.id) });
   });
-  app.post('/api/projects/:projectId/runs', rateLimit, (req, res) => {
+  function requireModel(req, res, next) {
     if (process.env.MODEL_PROVIDER === 'codex' && !canCreate(req)) {
       return res.status(403).json({ error: '请通过本机或已启用的局域网地址使用 Codex。' });
     }
     if (!modelConfig().configured && !model)
       return res.status(503).json({ error: '请先在 .env 配置模型 API Key 并重启服务。' });
-    const prompt = req.body.prompt;
+    next();
+  }
+  app.post('/api/projects/:projectId/advice', rateLimit, requireModel, (req, res) => {
+    if (!req.project.current_version || req.body.versionId !== req.project.current_version)
+      return res.status(409).json({ error: '应用版本已更新，请查看最新版本的建议。' });
+    runner.queueAdvice(req.project.current_version, req.body.retry === true);
+    res.json(readAdvice(db, req.project.current_version));
+  });
+  app.post('/api/projects/:projectId/runs', rateLimit, requireModel, (req, res) => {
+    let prompt = req.body.prompt;
+    if (req.body.adviceVersion !== undefined) {
+      if (!req.project.current_version || req.body.adviceVersion !== req.project.current_version)
+        return res.status(409).json({ error: '应用版本已更新，请查看最新版本的建议。' });
+      const advice = readAdvice(db, req.project.current_version);
+      const index = req.body.suggestionIndex;
+      const suggestion =
+        Number.isInteger(index) && advice?.status === 'ready' && advice.suggestions[index];
+      if (!suggestion) return res.status(400).json({ error: '请选择此版本的有效建议。' });
+      prompt = `采纳产品顾问建议「${suggestion.title}」\n${suggestion.prompt}`;
+    }
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000)
       return res.status(400).json({ error: '请输入 1–8000 字的需求。' });
     if (activeRun(req.project.id))
@@ -340,14 +367,22 @@ export async function createApp({
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders();
     let cursor = 0;
+    let lastAdvice = '';
     const send = () => {
       const events = db
         .prepare(
           'SELECT e.* FROM events e JOIN runs r ON r.id=e.run_id WHERE r.project_id=? AND e.seq>? ORDER BY e.seq',
         )
         .all(req.project.id, cursor);
-      if (events.length) {
-        cursor = events.at(-1).seq;
+      const advice = db
+        .prepare(
+          'SELECT p.current_version, a.status FROM projects p LEFT JOIN version_advice a ON a.version_id=p.current_version WHERE p.id=?',
+        )
+        .get(req.project.id);
+      const key = [advice.current_version, advice.status].join('/');
+      if (events.length || key !== lastAdvice) {
+        lastAdvice = key;
+        if (events.length) cursor = events.at(-1).seq;
         res.write(`data: ${JSON.stringify({ seq: cursor })}\n\n`);
       } else res.write(': heartbeat\n\n');
     };

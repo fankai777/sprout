@@ -1,10 +1,13 @@
 import { id, now, addMessage, addVersion } from './db.mjs';
 import { callModel, modelConfig, PLANNER_PROMPT, BUILDER_PROMPT } from './model.mjs';
 import { compileProject, validateFiles } from './compiler.mjs';
+import { reviewVersion } from './advisor.mjs';
 
 export function createRunner(db, model = callModel) {
   const controllers = new Map();
   let active = 0;
+  let reviewing = false;
+  db.exec("UPDATE version_advice SET status='queued' WHERE status='running'");
   db.prepare(
     "UPDATE runs SET status='failed',error='服务重启中断了任务，请重试。',updated_at=? WHERE status='running'",
   ).run(now());
@@ -26,7 +29,7 @@ export function createRunner(db, model = callModel) {
     const selectedElement = run.selection ? JSON.parse(run.selection) : null;
     try {
       setPhase(run.id, 'planning');
-      event(run.id, 'planning', 'Planner 正在整理需求与验收条件');
+      event(run.id, 'planning', '产品规划师正在整理需求与验收条件');
       const previous = run.base_version
         ? db.prepare('SELECT files,summary FROM versions WHERE id=?').get(run.base_version)
         : null;
@@ -45,6 +48,7 @@ export function createRunner(db, model = callModel) {
           selectedElement,
         }),
         signal,
+        'planner',
       );
       signal.throwIfAborted();
       if (
@@ -56,7 +60,7 @@ export function createRunner(db, model = callModel) {
       db.prepare('UPDATE runs SET plan=? WHERE id=?').run(JSON.stringify(plan), run.id);
       event(run.id, 'plan', plan.summary);
       setPhase(run.id, 'building');
-      event(run.id, 'building', 'Builder 正在编写应用文件');
+      event(run.id, 'building', '前端开发正在编写应用文件');
       let output = await model(
         BUILDER_PROMPT,
         JSON.stringify({
@@ -66,6 +70,7 @@ export function createRunner(db, model = callModel) {
           selectedElement,
         }),
         signal,
+        'builder',
       );
       let html;
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -91,13 +96,23 @@ export function createRunner(db, model = callModel) {
               selectedElement,
             }),
             signal,
+            'builder',
           );
         }
       }
       signal.throwIfAborted();
       const summary =
         typeof output.summary === 'string' ? output.summary.slice(0, 1200) : plan.summary;
-      addVersion(db, run.project_id, output.files, html, summary, 'ai', plan.acceptance);
+      const versionId = addVersion(
+        db,
+        run.project_id,
+        output.files,
+        html,
+        summary,
+        'ai',
+        plan.acceptance,
+      );
+      queueAdvice(versionId);
       if (!previous && typeof plan.title === 'string')
         db.prepare('UPDATE projects SET title=? WHERE id=?').run(
           plan.title.slice(0, 60),
@@ -133,18 +148,48 @@ export function createRunner(db, model = callModel) {
       queueMicrotask(pump);
     }
   }
+  function queueAdvice(versionId, retry = false) {
+    db.prepare("INSERT OR IGNORE INTO version_advice(version_id,status) VALUES(?,'queued')").run(
+      versionId,
+    );
+    if (retry)
+      db.prepare(
+        "UPDATE version_advice SET status='queued',error=NULL WHERE version_id=? AND status='failed'",
+      ).run(versionId);
+    queueMicrotask(pump);
+  }
   function pump() {
     while (active < 2) {
       const run = db
         .prepare("SELECT * FROM runs WHERE status='queued' ORDER BY created_at LIMIT 1")
         .get();
-      if (!run) break;
+      if (!run) {
+        if (reviewing) break;
+        const next = db
+          .prepare(
+            "SELECT version_id FROM version_advice WHERE status='queued' ORDER BY rowid LIMIT 1",
+          )
+          .get();
+        if (!next) break;
+        db.prepare("UPDATE version_advice SET status='running' WHERE version_id=?").run(
+          next.version_id,
+        );
+        active++;
+        reviewing = true;
+        void reviewVersion(db, next.version_id, model).finally(() => {
+          active--;
+          reviewing = false;
+          queueMicrotask(pump);
+        });
+        break;
+      }
       db.prepare("UPDATE runs SET status='running',updated_at=? WHERE id=?").run(now(), run.id);
       active++;
       void execute(run);
     }
   }
   return {
+    queueAdvice,
     enqueue(project, prompt, base, selection = null) {
       const runId = id();
       db.prepare(
