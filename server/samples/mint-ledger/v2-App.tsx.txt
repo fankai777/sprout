@@ -1,0 +1,136 @@
+import React, { useState } from 'react';
+import { ArrowDownLeft, ArrowUpRight, CalendarDays, Leaf, List, Plus, Trash2, Wallet } from 'lucide-react';
+import './styles.css';
+
+type Kind = 'income' | 'expense';
+type Filter = 'all' | Kind;
+type Entry = { id: string; kind: Kind; cents: number; category: string; note: string; createdAt: number };
+
+const storageKey = 'mint-ledger.records.v1';
+const labels = { all: '全部', income: '收入', expense: '支出' };
+const categories = {
+  expense: ['餐饮', '交通', '购物', '居住', '娱乐', '医疗', '其他'],
+  income: ['工资', '奖金', '兼职', '投资', '其他'],
+};
+const allCategories = Array.from(new Set([...categories.expense, ...categories.income]));
+const filters: Filter[] = ['all', 'income', 'expense'];
+const kinds: Kind[] = ['expense', 'income'];
+const dateFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
+const integerFormat = new Intl.NumberFormat('zh-CN');
+
+function readEntries(): Entry[] {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+    if (!Array.isArray(data)) return [];
+    return data.filter((item): item is Entry => item != null && typeof item.id === 'string' &&
+      (item.kind === 'expense' || item.kind === 'income') && Number.isSafeInteger(item.cents) && item.cents > 0 &&
+      typeof item.category === 'string' && typeof item.note === 'string' &&
+      typeof item.createdAt === 'number' && Number.isFinite(new Date(item.createdAt).getTime()));
+  } catch {
+    return [];
+  }
+}
+
+function money(cents: bigint) {
+  const absolute = cents < 0n ? -cents : cents;
+  return `${cents < 0n ? '−' : ''}${integerFormat.format(absolute / 100n)}.${String(absolute % 100n).padStart(2, '0')}`;
+}
+
+export default function App() {
+  const [entries, setEntries] = useState(readEntries);
+  const [kind, setKind] = useState<Kind>('expense');
+  const [amount, setAmount] = useState('');
+  const [category, setCategory] = useState(categories.expense[0]);
+  const [note, setNote] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [amountError, setAmountError] = useState('');
+  const [storageError, setStorageError] = useState('');
+  const [status, setStatus] = useState('');
+  const totals = { income: 0n, expense: 0n };
+  for (const entry of entries) totals[entry.kind] += BigInt(entry.cents);
+  const visible = entries.filter(entry =>
+    (filter === 'all' || entry.kind === filter) &&
+    (categoryFilter === '' || entry.category === categoryFilter)
+  );
+  const hasActiveFilter = filter !== 'all' || categoryFilter !== '';
+
+  function save(next: Entry[], message: string) {
+    setStatus('');
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      setStorageError('无法保存记录。请检查浏览器的本地存储设置后重试。');
+      return false;
+    }
+    setEntries(next);
+    setStorageError('');
+    setStatus(message);
+    return true;
+  }
+
+  function add(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = amount.trim();
+    const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value);
+    const cents = match ? Number(match[1] + (match[2] ?? '').padEnd(2, '0')) : 0;
+    if (!Number.isSafeInteger(cents) || cents <= 0) {
+      setAmountError('请输入大于零且最多两位小数的金额。');
+      event.currentTarget.querySelector<HTMLInputElement>('#amount')?.focus();
+      return;
+    }
+    setAmountError('');
+    const entry = { id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`, kind, cents, category, note: note.trim(), createdAt: Date.now() };
+    if (save([entry, ...entries], '已添加记录')) {
+      setAmount('');
+      setNote('');
+      if (filter !== 'all' && filter !== kind) setFilter('all');
+    }
+  }
+
+  return (
+    <>
+      <header className='topbar'>
+        <div className='top-inner'><span className='brand-icon'><Leaf size={21} aria-hidden='true' /></span><span>薄荷记账</span></div>
+      </header>
+      <main className='shell'>
+        <div className='page-heading'><h1>我的账本</h1><p>查看余额，记录每一笔收入和支出。</p></div>
+        <section className='summary' aria-label='账户汇总'>
+          {[
+            { title: '当前余额', value: totals.income - totals.expense, Icon: Wallet, style: 'balance' },
+            { title: '总收入', value: totals.income, Icon: ArrowDownLeft, style: 'income' },
+            { title: '总支出', value: totals.expense, Icon: ArrowUpRight, style: 'expense' },
+          ].map(({ title, value, Icon, style }) => (
+            <article key={title} className={`metric ${style}`}><div className='metric-top'><h2>{title}</h2><span className='metric-icon'><Icon size={19} aria-hidden='true' /></span></div><p className='amount'><span>¥</span> {money(value)}</p></article>
+          ))}
+        </section>
+        {storageError && <p className='storage-error' role='alert'>{storageError}</p>}
+        <p className='sr-only' role='status'>{status}</p>
+        <div className='workspace'>
+          <section className='panel form-panel' aria-labelledby='add-title'>
+            <h2 id='add-title'><Plus size={20} aria-hidden='true' /> 新增记录</h2>
+            <form onSubmit={add} noValidate>
+              <fieldset><legend>收支类型</legend><div className='type-options'>
+                {kinds.map(option => <label key={option} className='type-option'><input type='radio' name='kind' value={option} checked={kind === option} onChange={() => { setKind(option); setCategory(categories[option][0]); }} /><span>{option === 'income' ? <ArrowDownLeft size={16} aria-hidden='true' /> : <ArrowUpRight size={16} aria-hidden='true' />}{labels[option]}</span></label>)}
+              </div></fieldset>
+              <div className='field'><label htmlFor='amount'>金额（元）</label><div className='money-input'><span aria-hidden='true'>¥</span><input id='amount' inputMode='decimal' autoComplete='off' placeholder='0.00' value={amount} aria-required='true' aria-invalid={!!amountError} aria-describedby={amountError ? 'amount-error' : undefined} onChange={event => { setAmount(event.target.value); setAmountError(''); }} /></div>{amountError && <p id='amount-error' className='error' role='alert'>{amountError}</p>}</div>
+              <div className='field'><label htmlFor='category'>分类</label><select id='category' value={category} onChange={event => setCategory(event.target.value)}>{categories[kind].map(option => <option key={option}>{option}</option>)}</select></div>
+              <div className='field'><label htmlFor='note'>备注 <span className='optional'>（选填）</span></label><input id='note' placeholder='例如：午餐' maxLength={120} value={note} onChange={event => setNote(event.target.value)} /></div>
+              <button className='submit' type='submit'><Plus size={18} aria-hidden='true' />添加记录</button>
+            </form>
+          </section>
+          <section className='panel records' aria-labelledby='records-title'>
+            <div className='records-top'>
+              <h2 id='records-title'><List size={20} aria-hidden='true' /> 交易记录</h2>
+              <div className='filters' role='group' aria-label='按收支类型筛选'>{filters.map(option => <button key={option} type='button' aria-pressed={filter === option} onClick={() => setFilter(option)}>{labels[option]}</button>)}</div>
+              <div className='category-filter'><label htmlFor='category-filter'>筛选分类</label><select id='category-filter' value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)}><option value=''>全部分类</option>{allCategories.map(option => <option key={option} value={option}>{option}</option>)}</select></div>
+            </div>
+            {visible.length === 0 ? <div className='empty'><span className='empty-icon'><CalendarDays size={28} strokeWidth={1.6} aria-hidden='true' /></span><strong>{hasActiveFilter ? '暂无符合条件的记录' : '暂无交易记录'}</strong><p>{hasActiveFilter ? '切换筛选可查看其他记录。' : '添加一笔收入或支出，开始记账。'}</p></div> : <ul className='entry-list'>
+              {visible.map(entry => <li key={entry.id} className={`entry ${entry.kind}`}><span className='entry-icon'>{entry.kind === 'income' ? <ArrowDownLeft size={19} aria-hidden='true' /> : <ArrowUpRight size={19} aria-hidden='true' />}</span><div className='entry-info'><strong>{entry.category}</strong>{entry.note && <p>{entry.note}</p>}<time dateTime={new Date(entry.createdAt).toISOString()}>{dateFormat.format(entry.createdAt)}</time></div><span className='entry-amount'>{entry.kind === 'income' ? '+' : '−'}¥{money(BigInt(entry.cents))}</span><button type='button' className='delete' title='删除记录' aria-label={`删除${entry.category}${labels[entry.kind]}记录，${money(BigInt(entry.cents))}元`} onClick={() => save(entries.filter(item => item.id !== entry.id), '已删除记录')}><Trash2 size={17} aria-hidden='true' /></button></li>)}
+            </ul>}
+          </section>
+        </div>
+      </main>
+    </>
+  );
+}

@@ -1,0 +1,17 @@
+services:
+  sprout:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      DATABASE_PATH: /app/data/sprout.sqlite
+    ports:
+      - '127.0.0.1:3000:3000'
+    volumes:
+      - sprout-data:/app/data
+    init: true
+    stop_grace_period: 20s
+volumes:
+  sprout-data:

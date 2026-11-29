@@ -1,0 +1,18 @@
+# Replace demo.example.com and configure TLS with your hosting provider or certbot.
+# This server belongs behind HTTPS termination; set COOKIE_SECURE=true for HTTPS.
+server {
+    listen 80;
+    server_name demo.example.com;
+    client_max_body_size 512k;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+}
