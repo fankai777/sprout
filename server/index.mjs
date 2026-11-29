@@ -332,7 +332,7 @@ export async function createApp({
       db,
       req.project.id,
       'assistant',
-      `已恢复 v${version.number} 的代码并创建新版本。历史版本和浏览器中的业务数据均保留。`,
+      `已恢复 v${version.number} 的代码并创建新版本。历史版本和共享工作区里的业务数据均保留。`,
     );
     res.json({ id: next });
   });
